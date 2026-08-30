@@ -37,12 +37,16 @@ the selected compilation database as analysis authorities.
 
 ## Development and delivery
 
+- Implement and commit small, independently useful stages. Run relevant tests
+  before each commit.
+- For new files run `git add -N .`, then stage with
+  `git add --renormalize .`. Inspect `git diff --cached --check` and the full
+  staged diff before committing.
 - Keep the runtime dependency-free on Python 3.11+ and preserve Windows, Linux,
   and macOS behavior.
-- Keep HTTP and CLI JSON schemas backward compatible or version them explicitly.
+- Keep generated output deterministic. Never commit caches, indexes, service
+  state, logs, build output, or editable package metadata.
+- Preserve HTTP and CLI JSON schema compatibility or provide an explicit
+  versioned migration.
 - Add deterministic unit tests for protocol, normalization, lifecycle, and
   transaction changes. Test against a real clangd when changing LSP behavior.
-- Never commit caches, indexes, service state, logs, build output, or editable
-  package metadata.
-- Stage and commit only when the user authorizes it. This repository currently
-  remains intentionally uncommitted.
