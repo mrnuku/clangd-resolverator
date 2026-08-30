@@ -23,6 +23,25 @@ the selected compilation database as analysis authorities.
   capabilities, indexing progress, and diagnostics rather than inventing an
   answer.
 
+## Long-lived services and new files
+
+- A workspace service may remain running indefinitely. Use a separate service,
+  compilation database, and state identity for each worktree; never point one
+  worktree at another worktree's database.
+- Ordinary source and header edits require neither database regeneration nor a
+  service restart. Keep the warm service and index alive during the campaign.
+- An included header becomes analyzable through its indexed translation unit.
+  A standalone header may use clangd's inferred nearby compile command; treat
+  results as provisional until a compiled target reaches it.
+- A new C or C++ translation unit may also receive an inferred command, but it
+  is not authoritative or guaranteed to join the background index. After the
+  file is added to the build, regenerate the affected worktree's compilation
+  database with `configure-cmake` or its specialized build workflow.
+- Refresh only the affected worktree when CMake targets, source lists, compiler
+  flags, generated headers, dependencies, or build options change. A running
+  clangd normally reloads the changed `compile_commands.json`; restart only when
+  `status` or a focused query proves that it remains stale.
+
 ## Mutation policy
 
 - Navigation and analysis are read-only. Rename, formatting, and code actions
