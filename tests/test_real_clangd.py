@@ -1,0 +1,96 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from clangd_rslvr.discovery import DiscoveryError, find_clangd
+from clangd_rslvr.engine import AnalysisEngine
+from clangd_rslvr.lsp import LspClient
+from clangd_rslvr.workspace import TransactionManager
+
+
+try:
+    CLANGD = find_clangd()
+except DiscoveryError:
+    CLANGD = None
+
+
+@unittest.skipUnless(CLANGD, "clangd is not installed")
+class RealClangdTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name) / "fixture"
+        self.root.mkdir()
+        (self.root / "widget.hpp").write_text(
+            "#pragma once\n"
+            "struct Base { virtual int compute(int value) const = 0; };\n"
+            "struct Derived final : Base { int compute(int value) const override; };\n",
+            encoding="utf-8")
+        (self.root / "widget.cpp").write_text(
+            '#include "widget.hpp"\nint Derived::compute(int value) const { return value + 1; }\n',
+            encoding="utf-8")
+        (self.root / "main.cpp").write_text(
+            '#include "widget.hpp"\nint main() {\n  Derived item;\n  return item.compute(4);\n}\n',
+            encoding="utf-8")
+        database = self.root / "compile_commands.json"
+        entries = []
+        for name in ("main.cpp", "widget.cpp"):
+            entries.append({"directory": str(self.root), "file": str(self.root / name),
+                            "arguments": ["clang++", "-std=c++20", f"-I{self.root}",
+                                          "-c", str(self.root / name)]})
+        database.write_text(json.dumps(entries), encoding="utf-8")
+        self.client = LspClient(CLANGD, self.root, database, timeout=30)
+        self.client.initialize()
+        self.transactions = TransactionManager(
+            self.root, Path(self.temporary.name) / "transactions", self.client.position_encoding)
+        self.engine = AnalysisEngine(self.client, self.transactions)
+
+    def tearDown(self):
+        self.client.close()
+        self.temporary.cleanup()
+
+    def _column(self, file, line, token):
+        text = (self.root / file).read_text(encoding="utf-8").splitlines()[line - 1]
+        return text.index(token) + 1
+
+    def test_navigation_ast_hierarchy_and_refactor_transaction(self):
+        column = self._column("main.cpp", 4, "compute")
+        position = {"file": "main.cpp", "line": 4, "column": column}
+        definitions = self.engine.query({"operation": "definition", **position})
+        self.assertTrue(any(value["path"] == "widget.cpp" for value in definitions))
+        references = self.engine.query({"operation": "references", **position})
+        self.assertGreaterEqual(len(references), 2)
+        calls = self.engine.query({"operation": "calls", **position, "direction": "both"})
+        self.assertTrue(calls["nodes"])
+        derived_column = self._column("widget.hpp", 3, "Derived")
+        hierarchy = self.engine.query({"operation": "types", "file": "widget.hpp",
+                                       "line": 3, "column": derived_column,
+                                       "direction": "both"})
+        self.assertTrue(hierarchy)
+        ast = self.engine.query({"operation": "ast", "file": "main.cpp",
+                                 "startLine": 4, "startColumn": 3,
+                                 "endLine": 4, "endColumn": 26})
+        self.assertIsInstance(ast, dict)
+        switched = self.engine.query({"operation": "switch-source-header", "file": "widget.cpp"})
+        self.assertEqual(switched["path"], "widget.hpp")
+        transaction = self.engine.query({"operation": "rename", **position,
+                                         "newName": "evaluate"})
+        self.assertEqual(transaction["status"], "preview")
+        self.transactions.apply(transaction["id"])
+        self.assertIn("evaluate", (self.root / "main.cpp").read_text(encoding="utf-8"))
+        self.transactions.undo(transaction["id"])
+        self.assertIn("compute", (self.root / "main.cpp").read_text(encoding="utf-8"))
+
+    def test_semantic_tokens_diagnostics_and_format_preview(self):
+        tokens = self.engine.query({"operation": "semantic-tokens", "file": "main.cpp",
+                                    "startLine": 1, "startColumn": 1,
+                                    "endLine": 5, "endColumn": 2})
+        self.assertTrue(tokens["tokens"])
+        diagnostics = self.engine.query({"operation": "diagnostics", "file": "main.cpp"})
+        self.assertIn("diagnostics", diagnostics)
+        transaction = self.engine.query({"operation": "format", "file": "main.cpp"})
+        self.assertEqual(transaction["status"], "preview")
+
+
+if __name__ == "__main__":
+    unittest.main()
