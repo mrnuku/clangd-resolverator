@@ -50,13 +50,95 @@ def clangd_version(executable: Path) -> str:
     return result.stdout.splitlines()[0].strip()
 
 
+def _database_path(database: str | Path, root: Path) -> Path:
+    value = Path(database).expanduser()
+    if not value.is_absolute():
+        value = root / value
+    value = value.resolve()
+    return value if value.name == "compile_commands.json" else value / "compile_commands.json"
+
+
+def _config_scalar(value: str) -> str:
+    value = value.strip()
+    quote: str | None = None
+    index = 0
+    while index < len(value):
+        character = value[index]
+        if quote:
+            if character == quote:
+                if quote == "'" and index + 1 < len(value) and value[index + 1] == "'":
+                    index += 2
+                    continue
+                quote = None
+        elif character in {'"', "'"}:
+            quote = character
+        elif character == "#" and (index == 0 or value[index - 1].isspace()):
+            value = value[:index].rstrip()
+            break
+        index += 1
+    if value.startswith('"') and value.endswith('"'):
+        try:
+            decoded = json.loads(value)
+            return decoded if isinstance(decoded, str) else value
+        except json.JSONDecodeError:
+            return value[1:-1]
+    if value.startswith("'") and value.endswith("'"):
+        return value[1:-1].replace("''", "'")
+    return value
+
+
+def clangd_config_database(root: Path) -> Path | None:
+    """Return an unconditional database selected by the workspace .clangd.
+
+    clangd configuration is YAML, but the standard-library-only client only
+    needs this scalar from the common block form. Conditional fragments cannot
+    select one database for the complete workspace and are deliberately
+    ignored here; clangd still evaluates those fragments itself.
+    """
+    config = root / ".clangd"
+    if not config.is_file():
+        return None
+    try:
+        contents = config.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None
+    documents: list[list[str]] = [[]]
+    for line in contents.splitlines():
+        if line.strip() == "---":
+            documents.append([])
+        else:
+            documents[-1].append(line)
+    for document in documents:
+        conditional = False
+        compile_flags_indent: int | None = None
+        configured: str | None = None
+        for line in document:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent == 0:
+                key = stripped.split(":", 1)[0].strip()
+                conditional = conditional or key == "If"
+                compile_flags_indent = indent if key == "CompileFlags" else None
+                continue
+            if compile_flags_indent is None or indent <= compile_flags_indent:
+                continue
+            key, separator, value = stripped.partition(":")
+            if separator and key.strip() == "CompilationDatabase":
+                configured = _config_scalar(value)
+        if conditional or not configured or configured in {"Ancestors", "None"}:
+            continue
+        return _database_path(configured, config.parent)
+    return None
+
+
 def database_file(database: str | Path | None, root: Path) -> Path | None:
     if database:
-        value = Path(database).expanduser()
-        if not value.is_absolute():
-            value = root / value
-        value = value.resolve()
-        return value if value.name == "compile_commands.json" else value / "compile_commands.json"
+        return _database_path(database, root)
+    configured = clangd_config_database(root)
+    if configured:
+        return configured
     for candidate in (root / "compile_commands.json", root / "build/compile_commands.json"):
         if candidate.is_file():
             return candidate.resolve()

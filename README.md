@@ -39,9 +39,11 @@ clangd-rslvr --root E:\src\project stop
 ```
 
 `--database` accepts either `compile_commands.json` or its directory. If it is
-omitted, clangd performs its normal ancestor/build-directory discovery. Use
-repeatable `--clangd-arg` options for server flags that are genuinely required
-by a workspace.
+omitted, the client first honors an unconditional
+`CompileFlags.CompilationDatabase` in the workspace `.clangd`, then checks the
+root and `build/` conventions, and otherwise lets clangd perform its normal
+discovery. Use repeatable `--clangd-arg` options for server flags that are
+genuinely required by a workspace.
 
 On Windows the service and clangd child are launched with `CREATE_NO_WINDOW`.
 They do not open console windows. Service logs and state are stored beneath
