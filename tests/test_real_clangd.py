@@ -54,6 +54,8 @@ class RealClangdTests(unittest.TestCase):
         return text.index(token) + 1
 
     def test_navigation_ast_hierarchy_and_refactor_transaction(self):
+        # Populate the implementation index explicitly; background indexing is asynchronous.
+        self.engine.query({"operation": "diagnostics", "file": "widget.cpp"})
         column = self._column("main.cpp", 4, "compute")
         position = {"file": "main.cpp", "line": 4, "column": column}
         definitions = self.engine.query({"operation": "definition", **position})
@@ -80,6 +82,38 @@ class RealClangdTests(unittest.TestCase):
         self.assertIn("evaluate", (self.root / "main.cpp").read_text(encoding="utf-8"))
         self.transactions.undo(transaction["id"])
         self.assertIn("compute", (self.root / "main.cpp").read_text(encoding="utf-8"))
+
+    def test_diagnostics_follow_source_edits_without_cached_success(self):
+        file = self.root / "main.cpp"
+        original = file.read_text(encoding="utf-8")
+        query = {"operation": "diagnostics", "file": "main.cpp"}
+        first = self.engine.query(query)
+        self.assertFalse(any(d.get("severity") == 1 for d in first["diagnostics"]))
+        file.write_text(original.replace("item.compute(4)", "item.missing(4)"), encoding="utf-8")
+        broken = self.engine.query(query)
+        self.assertTrue(any(d.get("severity") == 1 for d in broken["diagnostics"]))
+        self.assertGreater(broken["version"], first["version"])
+        file.write_text(original, encoding="utf-8")
+        restored = self.engine.query(query)
+        self.assertFalse(any(d.get("severity") == 1 for d in restored["diagnostics"]))
+        self.assertGreater(restored["version"], broken["version"])
+
+    def test_diagnostics_refresh_an_unchanged_source_after_header_edit(self):
+        import os
+        header = self.root / "widget.hpp"
+        original = header.read_text(encoding="utf-8")
+        modified = header.stat().st_mtime
+        query = {"operation": "diagnostics", "file": "main.cpp"}
+        first = self.engine.query(query)
+        self.assertFalse(any(d.get("severity") == 1 for d in first["diagnostics"]))
+        header.write_text(original.replace("compute", "different"), encoding="utf-8")
+        os.utime(header, (modified + 2, modified + 2))
+        broken = self.engine.query(query)
+        self.assertTrue(any(d.get("severity") == 1 for d in broken["diagnostics"]))
+        header.write_text(original, encoding="utf-8")
+        os.utime(header, (modified + 4, modified + 4))
+        restored = self.engine.query(query)
+        self.assertFalse(any(d.get("severity") == 1 for d in restored["diagnostics"]))
 
     def test_semantic_tokens_diagnostics_and_format_preview(self):
         tokens = self.engine.query({"operation": "semantic-tokens", "file": "main.cpp",

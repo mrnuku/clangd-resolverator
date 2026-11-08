@@ -20,6 +20,7 @@ the selected compilation database as analysis authorities.
   workflow; never guess a project's compiler flags in this repository.
 - Use one-based line and column values at the CLI. Results are normalized to
   workspace-relative paths where possible.
+- Diagnostics are version-gated fresh parses. Run diagnostics after external header/build changes before relying on dependent navigation; a timeout is not a clean check.
 - Inspect `status` when a result appears incomplete. Report unsupported server
   capabilities, indexing progress, and diagnostics rather than inventing an
   answer.

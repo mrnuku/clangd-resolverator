@@ -35,7 +35,7 @@ class AnalysisEngine:
 
     def _document(self, request: dict[str, Any]) -> tuple[Path, str, str]:
         path = resolve_source(self.root, request["file"])
-        text = self.client.open_document(path)
+        text = self.client.open_document(path, force_reparse=request.get("operation") == "diagnostics")
         return path, text, path_to_uri(path)
 
     def _position(self, request: dict[str, Any], text: str) -> dict[str, int]:
@@ -135,8 +135,10 @@ class AnalysisEngine:
             value = self.client.request("textDocument/switchSourceHeader", document)
             return {"path": display_path(self.root, uri_to_path(value))} if value else None
         if operation == "diagnostics":
-            value = self.client.wait_for_diagnostics(uri, min(self.client.timeout, 10.0))
-            value = value or {"uri": uri, "diagnostics": []}
+            version = self.client.opened[path.resolve()][0]
+            value = self.client.wait_for_diagnostics(uri, self.client.timeout, version)
+            if value is None:
+                raise LspError(f"timed out waiting for current diagnostics for {path.name} (version {version})")
             return normalizer.generic(value, uri)
         if operation == "folding-ranges":
             ranges = self.client.request("textDocument/foldingRange", {"textDocument": document}) or []

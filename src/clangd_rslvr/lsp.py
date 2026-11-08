@@ -165,10 +165,11 @@ class LspClient:
             if isinstance(response_id, int):
                 self.pending[response_id] = received
 
-    def wait_for_diagnostics(self, uri: str, seconds: float) -> dict[str, Any] | None:
+    def wait_for_diagnostics(self, uri: str, seconds: float, version: int | None = None) -> dict[str, Any] | None:
         deadline = time.monotonic() + seconds
         with self.diagnostics_changed:
-            while uri not in self.diagnostics:
+            while (uri not in self.diagnostics or
+                   (version is not None and self.diagnostics[uri].get("version") != version)):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
@@ -194,7 +195,7 @@ class LspClient:
                     "documentSymbol": {"hierarchicalDocumentSymbolSupport": True},
                     "hover": {"contentFormat": ["plaintext", "markdown"]},
                     "references": {"container": True}, "documentHighlight": {},
-                    "publishDiagnostics": {"categorySupport": True, "codeActionsInline": True},
+                    "publishDiagnostics": {"categorySupport": True, "codeActionsInline": True, "versionSupport": True},
                     "semanticTokens": {"requests": {"full": True, "range": True},
                                        "tokenTypes": ["namespace", "type", "class", "enum",
                                            "interface", "struct", "typeParameter", "parameter",
@@ -231,13 +232,17 @@ class LspClient:
                                   result.get("offsetEncoding") or "utf-16")
         self.notify("initialized", {})
 
-    def open_document(self, path: Path) -> str:
+    def open_document(self, path: Path, *, force_reparse: bool = False) -> str:
         path = path.resolve()
         text, _ = read_source(path)
         previous = self.opened.get(path)
         language = "c" if path.suffix.lower() == ".c" else "cpp"
-        if previous is None:
-            version = 1
+        if force_reparse and previous is not None:
+            # clangd may suppress unchanged diagnostic publications after didChange.
+            # Reopen to request a fresh publication, also invalidating header preambles.
+            self.notify("textDocument/didClose", {"textDocument": {"uri": path_to_uri(path)}})
+        if previous is None or force_reparse:
+            version = previous[0] + 1 if previous else 1
             self.notify("textDocument/didOpen", {"textDocument": {
                 "uri": path_to_uri(path), "languageId": language,
                 "version": version, "text": text,

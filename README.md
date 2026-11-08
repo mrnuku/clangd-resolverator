@@ -99,6 +99,12 @@ capabilities return structured errors; they are not emulated heuristically.
 `raw METHOD --params JSON` is available for forward-compatible, read-only LSP
 experiments. It rejects `workspace/applyEdit` and `workspace/executeCommand`.
 
+Diagnostics requests force a versioned reparse, including for an unchanged source
+whose included headers or build flags changed. Results wait for that document
+version; a timeout is an error, never an invented empty/clean diagnostic list.
+Run diagnostics before relying on navigation after external header edits. This
+keeps one warm clangd process; no source mutation or service restart is required.
+
 ## Refactor transactions
 
 Rename and formatting return a preview transaction without modifying source:
