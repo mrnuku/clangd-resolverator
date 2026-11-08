@@ -12,8 +12,8 @@ than parsing C++ itself. See clangd's documentation for
 
 ## Install
 
-Python 3.11 or newer and a usable clangd are required. CMake and Ninja are only
-needed when the target project uses them to generate its compilation database.
+Python 3.11 or newer and a usable clangd are required. CMake, Meson and Ninja are only needed when the target project uses them to
+generate its compilation database.
 
 ```powershell
 python -m pip install -e D:\things\analysis\clangd-resolverator
@@ -41,9 +41,28 @@ clangd-rslvr --root E:\src\project stop
 `--database` accepts either `compile_commands.json` or its directory. If it is
 omitted, the client first honors an unconditional
 `CompileFlags.CompilationDatabase` in the workspace `.clangd`, then checks the
-root and `build/` conventions, and otherwise lets clangd perform its normal
+root, `build/` and Meson-style `builddir/` conventions, and otherwise lets clangd perform its normal
 discovery. Use repeatable `--clangd-arg` options for server flags that are
 genuinely required by a workspace.
+
+### Meson projects
+
+Meson's Ninja backend already writes `compile_commands.json`. Run the target's
+normal Meson setup/reconfigure and build workflow first, then point the service
+at that directory. Do not use `configure-cmake` for a Meson project. Projects
+with a specialized build wrapper should keep using it; the service consumes the
+resulting database without rewriting compiler commands or selecting build flags.
+
+```powershell
+clangd-rslvr --root E:\src\project doctor --database builddir
+clangd-rslvr --root E:\src\project start --database builddir
+```
+
+An explicit database or workspace `.clangd` setting takes precedence over
+conventional-directory discovery. `doctor` reports missing source paths to help
+detect databases left over from a branch switch; missing generated inputs can
+also mean that the build has not finished yet. Quoted compiler paths in command
+strings and compiler paths relative to each command's directory are supported.
 
 On Windows the service and clangd child are launched with `CREATE_NO_WINDOW`.
 They do not open console windows. Service logs and state are stored beneath

@@ -9,6 +9,7 @@ the selected compilation database as analysis authorities.
 - Run `clangd-rslvr --root <project> doctor` before the first analysis pass.
 - For a CMake project without a database, use `configure-cmake`; do not duplicate
   Visual Studio environment, CMake, or Ninja discovery in the target repository.
+- For Meson projects use the target's Meson setup/reconfigure or specialized build wrapper; consume its Ninja compile_commands.json directly (conventional builddir/ is discovered). Do not route Meson through configure-cmake or rewrite its compiler flags in this service.
 - Start the named workspace service explicitly and keep it alive for the whole
   analysis campaign. Do not start surprise services from a query.
 - Use clangd for declarations, definitions, types, references, calls,

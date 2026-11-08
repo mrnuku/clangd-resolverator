@@ -137,6 +137,8 @@ def _doctor(root: Path, arguments: argparse.Namespace) -> dict[str, Any]:
         report["warnings"].append("no compile_commands.json was found; semantic results may use fallback flags")
     if report["database"].get("missingCompilers"):
         report["warnings"].append("some compilation database compiler paths do not exist")
+    if report["database"].get("missingSources"):
+        report["warnings"].append("the compilation database references missing sources; regenerate after branch/source changes or build generated inputs")
     try:
         report["service"] = api_request(root, arguments.instance, "GET", "/v1/status", timeout=2)["result"]
         report["serviceRunning"] = True

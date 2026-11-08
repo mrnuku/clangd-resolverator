@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 from typing import Any
 
@@ -139,7 +140,8 @@ def database_file(database: str | Path | None, root: Path) -> Path | None:
     configured = clangd_config_database(root)
     if configured:
         return configured
-    for candidate in (root / "compile_commands.json", root / "build/compile_commands.json"):
+    for candidate in (root / "compile_commands.json", root / "build/compile_commands.json",
+                      root / "builddir/compile_commands.json"):
         if candidate.is_file():
             return candidate.resolve()
     return None
@@ -153,8 +155,11 @@ def inspect_database(path: Path | None, root: Path) -> dict[str, Any]:
         entries = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         return {"path": str(path), "exists": True, "error": str(error), "entries": 0}
+    if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+        return {"path": str(path), "exists": True, "error": "expected an array of command objects", "entries": 0}
     root_sources = 0
     missing: set[str] = set()
+    missing_sources: set[str] = set()
     for entry in entries:
         source = Path(entry.get("file", ""))
         if not source.is_absolute():
@@ -162,11 +167,27 @@ def inspect_database(path: Path | None, root: Path) -> dict[str, Any]:
         try:
             source.resolve().relative_to(root)
             root_sources += 1
+            if not source.is_file():
+                missing_sources.add(str(source.resolve()))
         except (OSError, ValueError):
             pass
         arguments = entry.get("arguments") or []
-        compiler = arguments[0] if arguments else str(entry.get("command", "")).split(" ", 1)[0]
-        if compiler and ("/" in compiler or "\\" in compiler) and not Path(compiler).is_file():
-            missing.add(compiler)
+        if arguments:
+            compiler = str(arguments[0])
+        else:
+            try:
+                tokens = shlex.split(str(entry.get("command", "")), posix=os.name != "nt")
+            except ValueError:
+                tokens = []
+            compiler = tokens[0] if tokens else ""
+            if len(compiler) >= 2 and compiler[0] == compiler[-1] and compiler[0] in "\"'":
+                compiler = compiler[1:-1]
+        if compiler and ("/" in compiler or "\\" in compiler):
+            executable = Path(compiler)
+            if not executable.is_absolute():
+                executable = Path(entry.get("directory", path.parent)) / executable
+            if not executable.is_file():
+                missing.add(compiler)
     return {"path": str(path), "exists": True, "entries": len(entries),
-            "rootSources": root_sources, "missingCompilers": sorted(missing)}
+            "rootSources": root_sources, "missingCompilers": sorted(missing),
+            "missingSources": sorted(missing_sources)}

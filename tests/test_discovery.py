@@ -42,6 +42,52 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(database_file(None, root), expected)
             self.assertFalse(inspect_database(expected, root)["exists"])
 
+    def test_meson_builddir_is_discovered(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "builddir/compile_commands.json"
+            database.parent.mkdir()
+            database.write_text("[]", encoding="utf-8")
+            self.assertEqual(database_file(None, root), database.resolve())
+
+    def test_quoted_compiler_and_missing_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            compiler = root / "tool chain/clang-cl"
+            compiler.parent.mkdir()
+            compiler.touch()
+            database = root / "compile_commands.json"
+            database.write_text(json.dumps([{
+                "directory": str(root), "file": "removed.cpp",
+                "command": f'"{compiler}" -c removed.cpp',
+            }]), encoding="utf-8")
+            report = inspect_database(database, root)
+            self.assertEqual(report["missingCompilers"], [])
+            self.assertEqual(report["missingSources"], [str(root / "removed.cpp")])
+
+    def test_relative_compiler_resolves_against_command_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            build = root / "builddir"
+            build.mkdir()
+            (root / "compiler").touch()
+            (root / "main.cpp").touch()
+            database = build / "compile_commands.json"
+            database.write_text(json.dumps([{
+                "directory": str(build), "file": "../main.cpp",
+                "arguments": ["../compiler", "-c", "../main.cpp"],
+            }]), encoding="utf-8")
+            report = inspect_database(database, root)
+            self.assertEqual(report["missingCompilers"], [])
+            self.assertEqual(report["missingSources"], [])
+
+    def test_non_array_database_has_actionable_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / "compile_commands.json"
+            database.write_text('{"not": "commands"}', encoding="utf-8")
+            self.assertIn("error", inspect_database(database, root))
+
     def test_database_inspection_reports_entries_and_missing_compilers(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
