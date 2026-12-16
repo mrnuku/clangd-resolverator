@@ -119,6 +119,9 @@ class AnalysisEngine:
         if operation in ("block-at", "block-list"):
             from .blocks import discover
             return discover(self, request, normalizer)
+        if operation in ("block-resolve", "block-diff"):
+            from .blocks import compare
+            return compare(self, request, normalizer)
         if operation == "raw":
             method = request.get("method", "")
             if method in {"workspace/applyEdit", "workspace/executeCommand"}:

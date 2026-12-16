@@ -50,6 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
     configure.add_argument("--cmake")
     configure.add_argument("--ninja")
     configure.add_argument("--cmake-arg", action="append", default=[])
+    for op in ("block-resolve", "block-diff"):
+        value = commands.add_parser(op)
+        value.add_argument("descriptor", type=Path)
+        value.add_argument("files", nargs="*")
     blocks = commands.add_parser("block-list")
     blocks.add_argument("file")
     blocks.add_argument("line", type=int, nargs="?")
@@ -111,6 +115,8 @@ def _request(arguments: argparse.Namespace) -> dict[str, Any]:
     for name in ("file", "line", "column", "query", "direction", "depth", "limit"):
         if hasattr(arguments, name):
             request[name] = getattr(arguments, name)
+    if hasattr(arguments, "descriptor"):
+        request.update(descriptor=json.loads(arguments.descriptor.read_text(encoding="utf-8")), files=arguments.files)
     if operation == "block-list" and arguments.through:
         request["endLine"] = arguments.through
     if operation == "references":
