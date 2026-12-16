@@ -64,6 +64,17 @@ class RealClangdTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.query(dict(operation="block-batch", items=[dict(operation="raw")]))
 
+    def test_header_included_by_fragment(self):
+        src = self.root / "main.cpp"
+        src.write_text('#include "part.inl"\n', encoding="utf-8")
+        part = self.root / "part.inl"
+        part.write_text('#include "part.inl"\n#include "rules.h"\n', encoding="utf-8")
+        (self.root / "rules.h").write_text("inline int rule(){return 1;}\n", encoding="utf-8")
+        query = dict(operation="block-list", file="rules.h")
+        self.assertFalse(self.engine.query(query)[0]["provisional"])
+        part.unlink()
+        self.assertTrue(self.engine.query(query)[0]["provisional"])
+
     def test_edit_and_relocate(self):
         path = self.root / "main.cpp"
         initial = ("int f(int x) {\n if(x){ return 1; } else if(!x){ return 2; }\n"

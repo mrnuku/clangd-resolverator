@@ -262,14 +262,29 @@ def compiled(engine, path):
         return True
     if path.suffix.lower() not in {".h", ".hpp", ".hh", ".inl", ".inc", ".hxx"}:
         return False
-    if path not in engine._block_includes:
-        pattern = re.compile(rb'^\s*#\s*include\s*"([^"]+)"', re.M)
-        for src in engine._block_sources:
-            if src.is_file() and src.is_relative_to(engine.root):
-                data = src.read_bytes()
-                if path.name.encode() in data and any(
-                        (src.parent / s.decode(errors="replace")).resolve() == path
-                        for s in pattern.findall(data)):
-                    engine._block_includes[path] = src
-                    break
-    return path in engine._block_includes
+    if path in engine._block_includes:
+        chain = engine._block_includes[path]
+        if all(p.is_file() and p.stat().st_mtime_ns == stamp for p, stamp in chain):
+            return True
+        del engine._block_includes[path]
+    pattern = re.compile(rb'^\s*#\s*include\s*"([^"]+)"', re.M)
+    queue = [(src, ()) for src in engine._block_sources if src.is_relative_to(engine.root)]
+    visited = set()
+    for src, parents in queue:
+        if src in visited or not src.is_file():
+            continue
+        visited.add(src)
+        chain = parents + ((src, src.stat().st_mtime_ns),)
+        for name in pattern.findall(src.read_bytes()):
+            # Follow implementation fragments using the including file's directory.
+            # Do not infer search roots from similarly named files.
+            raw = Path(name.decode(errors="replace"))
+            if raw.name != path.name and raw.suffix.lower() not in {".inl", ".inc"}:
+                continue
+            included = (src.parent / raw).resolve()
+            if included == path:
+                engine._block_includes[path] = chain
+                return True
+            if included.is_relative_to(engine.root):
+                queue.append((included, chain))
+    return False
