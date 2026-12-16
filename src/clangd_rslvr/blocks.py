@@ -52,6 +52,7 @@ def selections(tree, request):
 def discover(engine, request, normalizer):
     path, text, uri = engine._document(request)
     symbols = engine.client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
+    cache = {}
     line = request.get("line")
     lines = text.split("\n")
     result = []
@@ -68,12 +69,14 @@ def discover(engine, request, normalizer):
         info = engine.query(dict(operation="symbol-info", file=request["file"], **pos)) or []
         usr = info[0].get("usr", "") if len(info) == 1 else ""
         for kind, context, start, end, node in selections(tree, request):
-            if request["operation"] == "block-at" and not start <= (line, request["column"]) < end:
+            if request["operation"] in ("block-at", "block-dependencies") and not start <= (line, request["column"]) < end:
                 continue
             desc = dict(file=display_path(engine.root, path), function=name, usr=usr,
                         kind=kind, context=context, line=start[0], column=start[1],
-                        endLine=end[0], endColumn=end[1], provisional=not usr or not engine.client.database)
+                        endLine=end[0], endColumn=end[1], provisional=not usr or not compiled(engine, path))
             desc.update(fingerprints(lines, tree, node, start, end))
+            desc["guards"] = guards(tree, start, end, lines)
+            desc["dependencies"] = dependencies(engine, request["file"], node, lines, start, end, cache)
             result.append(desc)
     return result
 
@@ -159,5 +162,92 @@ def compare(engine, request, normalizer):
     old = request["descriptor"]
     choices = []
     for file in request.get("files") or [old["file"]]:
-        choices.extend(discover(engine, dict(operation="block-list", file=file), normalizer))
+        try:
+            choices.extend(discover(engine, dict(operation="block-list", file=file), normalizer))
+        except FileNotFoundError:
+            continue
     return resolve(old, choices)
+
+
+def dependencies(engine, file, node, lines, start, end, cache):
+    refs = []
+    for child in nodes(node, start, end):
+        kind = child["kind"]
+        if kind not in {"DeclRef", "Member", "MemberExpr", "Overload", "CXXConstruct"}:
+            continue
+        a, b = bounds(child)
+        name = child.get("detail", "")
+        pos = (b[0], b[1] - len(name)) if kind.startswith("Member") and name else a
+        if pos not in cache:
+            info = engine.query(dict(operation="symbol-info", file=file, line=pos[0],
+                                     column=max(1, pos[1]))) or []
+            usr = info[0].get("usr", "") if len(info) == 1 else ""
+            # Local USRs contain offsets. Use the lexical identity inside the function.
+            if re.search(r"@\d+@", usr) or re.search(r"[/\\]", usr):
+                usr = ""
+            cache[pos] = usr
+        refs.append(dict(kind=kind, name=name or fragment(lines, a, b), usr=cache[pos]))
+    return refs
+
+
+def guards(tree, start, end, lines):
+    result = []
+    for item in nodes_containing(tree, start, end):
+        if item["kind"] in {"If", "While", "For", "Switch", "CXXForRange"}:
+            children = [c for c in item.get("children", []) if "range" in c]
+            if len(children) > 1:
+                idx = -2 if "has_else" in item.get("arcana", "") else -1
+                result.append(digest(tokens(fragment(lines, bounds(item)[0], bounds(children[idx])[0]))))
+    return result
+
+
+def nodes_containing(node, start, end):
+    if "range" in node:
+        a, b = bounds(node)
+        if a <= start and b >= end and (a, b) != (start, end):
+            yield node
+            for c in node.get("children", []):
+                yield from nodes_containing(c, start, end)
+
+
+def batch(engine, request):
+    from .lsp import LspError
+    results = []
+    for item in request["items"]:
+        if item.get("operation") not in {"block-at", "block-list", "block-diff",
+                                          "block-resolve", "block-dependencies"}:
+            raise ValueError("Only block queries are permitted")
+        try:
+            results.append(engine.query(item))
+        except (OSError, ValueError, LspError, KeyError) as error:
+            results.append(dict(status="unavailable", error=str(error)))
+    return results
+
+
+def compiled(engine, path):
+    """Require a build entry or a discoverable include from a compiled source."""
+    from pathlib import Path
+    db = engine.client.database
+    if not db:
+        return False
+    stamp = db.stat().st_mtime_ns
+    if getattr(engine, "_block_stamp", None) != stamp:
+        engine._block_sources = {(Path(r["directory"]) / r["file"]).resolve()
+                                 for r in json.loads(db.read_text(encoding="utf-8-sig"))}
+        engine._block_stamp = stamp
+        engine._block_includes = {}
+    if path in engine._block_sources:
+        return True
+    if path.suffix.lower() not in {".h", ".hpp", ".hh", ".inl", ".inc", ".hxx"}:
+        return False
+    if path not in engine._block_includes:
+        pattern = re.compile(rb'^\s*#\s*include\s*"([^"]+)"', re.M)
+        for src in engine._block_sources:
+            if src.is_file() and src.is_relative_to(engine.root):
+                data = src.read_bytes()
+                if path.name.encode() in data and any(
+                        (src.parent / s.decode(errors="replace")).resolve() == path
+                        for s in pattern.findall(data)):
+                    engine._block_includes[path] = src
+                    break
+    return path in engine._block_includes

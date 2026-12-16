@@ -55,6 +55,15 @@ class RealClangdTests(unittest.TestCase):
         self.assertTrue(blocks[0]["usr"])
         self.assertEqual(blocks[0]["function"], "f")
 
+    def test_block_batch(self):
+        items = [dict(operation="block-dependencies", file="main.cpp", line=4, column=15)]
+        blocks = self.engine.query(dict(operation="block-batch", items=items))[0]
+        self.assertTrue(any("compute" in r["usr"] for r in blocks[0]["dependencies"]))
+        self.assertEqual(self.engine.query(dict(operation="block-diff", descriptor=blocks[0]))["status"],
+                         "unchanged")
+        with self.assertRaises(ValueError):
+            self.engine.query(dict(operation="block-batch", items=[dict(operation="raw")]))
+
     def tearDown(self):
         self.client.close()
         self.temporary.cleanup()

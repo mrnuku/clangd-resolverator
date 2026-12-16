@@ -13,7 +13,7 @@ from .service import api_request, read_json, registry, serve, ServiceError, star
 
 
 POSITION_COMMANDS = (
-    "block-at",
+    "block-at", "block-dependencies",
     "definition", "declaration", "type-definition", "implementation", "references",
     "hover", "symbol-info", "highlights", "completion", "signature-help",
     "selection-range", "calls", "types",
@@ -54,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
         value = commands.add_parser(op)
         value.add_argument("descriptor", type=Path)
         value.add_argument("files", nargs="*")
+    commands.add_parser("block-batch").add_argument("items", type=Path)
     blocks = commands.add_parser("block-list")
     blocks.add_argument("file")
     blocks.add_argument("line", type=int, nargs="?")
@@ -115,6 +116,8 @@ def _request(arguments: argparse.Namespace) -> dict[str, Any]:
     for name in ("file", "line", "column", "query", "direction", "depth", "limit"):
         if hasattr(arguments, name):
             request[name] = getattr(arguments, name)
+    if operation == "block-batch":
+        request["items"] = json.loads(arguments.items.read_text(encoding="utf-8"))
     if hasattr(arguments, "descriptor"):
         request.update(descriptor=json.loads(arguments.descriptor.read_text(encoding="utf-8")), files=arguments.files)
     if operation == "block-list" and arguments.through:

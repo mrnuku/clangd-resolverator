@@ -116,7 +116,10 @@ class AnalysisEngine:
     def query(self, request: dict[str, Any]) -> Any:
         operation = request.get("operation")
         normalizer = Normalizer(self.root, self.client.position_encoding)
-        if operation in ("block-at", "block-list"):
+        if operation == "block-batch":
+            from .blocks import batch
+            return batch(self, request)
+        if operation in ("block-at", "block-list", "block-dependencies"):
             from .blocks import discover
             return discover(self, request, normalizer)
         if operation in ("block-resolve", "block-diff"):

@@ -215,3 +215,20 @@ python -m unittest discover -s tests -v
 The tests cover encoding, database inspection, authenticated HTTP, and
 journaled WorkspaceEdit apply/rollback/undo. Real-clangd smoke validation should
 also be run when protocol behavior changes.
+
+## Semantic blocks
+
+Use `block-list file [line] [--through lastLine]` to enumerate functions, branches,
+loops and contained statement ranges. `block-at file line column` and
+`block-dependencies file line column` return enclosing descriptors with ordered
+references. Coordinates are one-based with exclusive ends. Pass a saved descriptor
+JSON object to `block-resolve descriptor.json [files...]` or `block-diff` for the
+same resolution plus changed fields. Supply candidate files explicitly after moves.
+`block-batch requests.json` accepts a JSON array of these query objects (HTTP
+operation block-batch, items array) in input order.
+
+Location and adjacent tokens assist matching. Identical bodies in another function
+are extraction candidates only. Ambiguity, unresolved symbols, indirect includes
+without a verified build context and unavailable queries require inspection.
+Empty reference USRs indicate local or unresolved identities. Macro expansions
+and inactive branches need separate source review. No command updates source.
