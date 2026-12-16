@@ -64,6 +64,36 @@ class RealClangdTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.query(dict(operation="block-batch", items=[dict(operation="raw")]))
 
+    def test_edit_and_relocate(self):
+        path = self.root / "main.cpp"
+        initial = ("int f(int x) {\n if(x){ return 1; } else if(!x){ return 2; }\n"
+                   " ++x;\n x += 2;\n return x;\n}\n")
+        path.write_bytes(initial.encode())
+        blocks = self.engine.query(dict(operation="block-list", file="main.cpp", line=3, endLine=4))
+        arms = [b for b in blocks if b["kind"] == "If"]
+        span = next(b for b in blocks if b["kind"] == "Statements")
+        self.assertEqual(span["width"], 2)
+
+        def status(block):
+            return self.engine.query(dict(operation="block-diff", descriptor=block))["status"]
+
+        path.write_bytes(("// π\r\n" + initial.replace("return 2", "return 3").replace("\n", "\r\n")).encode())
+        self.assertEqual(status(arms[0]), "relocated")
+        self.assertEqual(status(arms[1]), "modified")
+        self.assertEqual(status(span), "relocated")
+        path.write_bytes(initial.replace("int f(", "int g(").encode())
+        self.assertEqual(status(arms[0]), "extracted")
+        path.write_bytes(b"int g() { return 1; }\n")
+        self.assertEqual(status(arms[0]), "missing")
+
+    def test_switch_and_inactive_branch(self):
+        path = self.root / "main.cpp"
+        path.write_bytes(b"#define PICK 4\n#if 0\nint skipped() {return 1;}\n#endif\n"
+                         b"int f(int x){ switch(x){ case PICK: ++x;\n break;\n default: return 1; }return x; }\n")
+        blocks = self.engine.query(dict(operation="block-list", file="main.cpp"))
+        self.assertEqual({b["function"] for b in blocks}, {"f"})
+        self.assertEqual(next(b["endLine"] for b in blocks if b["kind"] == "Case"), 6)
+
     def tearDown(self):
         self.client.close()
         self.temporary.cleanup()

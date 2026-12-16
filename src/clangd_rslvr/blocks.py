@@ -37,6 +37,12 @@ def selections(tree, request):
             yield kind, context, start, bounds(children[-2])[1] if arms else end, node
         if arms and children[-1]["kind"] != "If":
             yield "Else", context, *bounds(children[-1]), children[-1]
+        if kind == "Compound" and request.get("width"):
+            width = request["width"]
+            if not isinstance(width, int) or width < 1:
+                raise ValueError("Invalid statement width")
+            for i in range(len(children) + 1 - width):
+                yield "Statements", context, bounds(children[i])[0], bounds(children[i+width-1])[1], node
         if kind == "Compound" and request.get("endLine"):
             inside = [c for c in children if request["line"] <= bounds(c)[0][0]
                       and bounds(c)[1][0] <= request["endLine"]]
@@ -44,6 +50,17 @@ def selections(tree, request):
                 yield "Statements", context, bounds(inside[0])[0], bounds(inside[-1])[1], node
         for i, child in enumerate(children):
             parent = "Else" if arms and i == len(children) - 1 else kind
+            if kind == "Compound" and child["kind"] in {"Case", "Default"}:
+                last = child
+                for item in children[i+1:]:
+                    if item["kind"] in {"Case", "Default"}:
+                        break
+                    last = item
+                yield child["kind"], context + [parent], bounds(child)[0], bounds(last)[1], node
+                for nested in child.get("children", []):
+                    if "range" in nested:
+                        yield from walk(nested, context + [parent, child["kind"]])
+                continue
             yield from walk(child, context + [parent])
 
     yield from walk(tree, [])
@@ -54,6 +71,8 @@ def discover(engine, request, normalizer):
     symbols = engine.client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
     cache = {}
     line = request.get("line")
+    if request.get("endLine") and (not line or line > request["endLine"]):
+        raise ValueError("Select ordered statement lines")
     lines = text.split("\n")
     result = []
     for name, symbol in functions(symbols or []):
@@ -74,6 +93,9 @@ def discover(engine, request, normalizer):
             desc = dict(file=display_path(engine.root, path), function=name, usr=usr,
                         kind=kind, context=context, line=start[0], column=start[1],
                         endLine=end[0], endColumn=end[1], provisional=not usr or not compiled(engine, path))
+            if kind == "Statements":
+                desc["width"] = sum(1 for c in node["children"] if "range" in c
+                                    and start <= bounds(c)[0] and bounds(c)[1] <= end)
             desc.update(fingerprints(lines, tree, node, start, end))
             desc["guards"] = guards(tree, start, end, lines)
             desc["dependencies"] = dependencies(engine, request["file"], node, lines, start, end, cache)
@@ -163,7 +185,7 @@ def compare(engine, request, normalizer):
     choices = []
     for file in request.get("files") or [old["file"]]:
         try:
-            choices.extend(discover(engine, dict(operation="block-list", file=file), normalizer))
+            choices.extend(discover(engine, dict(operation="block-list", file=file, width=old.get("width")), normalizer))
         except FileNotFoundError:
             continue
     return resolve(old, choices)
