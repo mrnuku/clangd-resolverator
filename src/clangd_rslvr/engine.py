@@ -116,6 +116,9 @@ class AnalysisEngine:
     def query(self, request: dict[str, Any]) -> Any:
         operation = request.get("operation")
         normalizer = Normalizer(self.root, self.client.position_encoding)
+        if operation in ("block-at", "block-list"):
+            from .blocks import discover
+            return discover(self, request, normalizer)
         if operation == "raw":
             method = request.get("method", "")
             if method in {"workspace/applyEdit", "workspace/executeCommand"}:

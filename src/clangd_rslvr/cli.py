@@ -13,6 +13,7 @@ from .service import api_request, read_json, registry, serve, ServiceError, star
 
 
 POSITION_COMMANDS = (
+    "block-at",
     "definition", "declaration", "type-definition", "implementation", "references",
     "hover", "symbol-info", "highlights", "completion", "signature-help",
     "selection-range", "calls", "types",
@@ -49,6 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
     configure.add_argument("--cmake")
     configure.add_argument("--ninja")
     configure.add_argument("--cmake-arg", action="append", default=[])
+    blocks = commands.add_parser("block-list")
+    blocks.add_argument("file")
+    blocks.add_argument("line", type=int, nargs="?")
+    blocks.add_argument("--through", type=int)
     for name in POSITION_COMMANDS:
         value = commands.add_parser(name)
         value.add_argument("file")
@@ -106,6 +111,8 @@ def _request(arguments: argparse.Namespace) -> dict[str, Any]:
     for name in ("file", "line", "column", "query", "direction", "depth", "limit"):
         if hasattr(arguments, name):
             request[name] = getattr(arguments, name)
+    if operation == "block-list" and arguments.through:
+        request["endLine"] = arguments.through
     if operation == "references":
         request["includeDeclaration"] = not arguments.exclude_declaration
     if operation in RANGE_COMMANDS:

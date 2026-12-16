@@ -45,6 +45,16 @@ class RealClangdTests(unittest.TestCase):
             self.root, Path(self.temporary.name) / "transactions", self.client.position_encoding)
         self.engine = AnalysisEngine(self.client, self.transactions)
 
+    def test_blocks(self):
+        (self.root / "main.cpp").write_text(
+            "int f(int x) {\n if(x){ return 1; } else if(!x){ return 2; }\n return 0;\n}\n",
+            encoding="utf-8")
+        blocks = self.engine.query(dict(operation="block-at", file="main.cpp", line=2, column=37))
+        self.assertEqual([b["kind"] for b in blocks].count("If"), 1)
+        self.assertIn("Else", next(b for b in blocks if b["kind"] == "If")["context"])
+        self.assertTrue(blocks[0]["usr"])
+        self.assertEqual(blocks[0]["function"], "f")
+
     def tearDown(self):
         self.client.close()
         self.temporary.cleanup()
