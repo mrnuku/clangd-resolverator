@@ -227,6 +227,14 @@ same resolution plus changed fields. Supply candidate files explicitly after mov
 `block-batch requests.json` accepts a JSON array of these query objects (HTTP
 operation block-batch, items array) in input order.
 
+For an unresolved line in a `.inl` or `.inc` file, the resolver checks for one
+direct quoted include in a compiled workspace source. Clangd must confirm the
+include target. A temporary in-memory expansion at that site preserves the
+parent's declarations and compile flags. Block locations refer to the fragment.
+Whole-file queries also include context-only definitions. Ambiguous, indirect
+or unconfirmed includes retain standalone results. This applies to block queries
+only. Diagnostics on an isolated fragment still reflect its standalone parse.
+
 Location and adjacent tokens assist matching. Identical bodies in another function
 are extraction candidates only. Ambiguity, unresolved symbols, indirect includes
 without a verified build context and unavailable queries require inspection.

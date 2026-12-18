@@ -68,6 +68,38 @@ def selections(tree, request):
 
 def discover(engine, request, normalizer):
     path, text, uri = engine._document(request)
+    result = collect(engine, request, normalizer, path, text, uri)
+    if path.suffix.lower() not in {".inl", ".inc"} or (result and request.get("line")):
+        return result
+    if not compiled(engine, path) or path in engine._block_sources:
+        return result
+
+    # A standalone implementation fragment can lack its class declarations.
+    from .fragments import Fragment, expand, inclusion, overlay, INCLUDE
+    source = inclusion(engine._block_sources, engine.root, path, engine._fragment_includes)
+    if not source:
+        return result
+    parent, offset = source
+    original = engine.client.open_document(parent)
+    match = INCLUDE.match(original.splitlines()[offset])
+    if not match:
+        return result
+    links = engine.query(dict(operation="definition", file=display_path(engine.root, parent),
+                              line=offset + 1, column=match.start(1) + 1))
+    if len(links) != 1 or links[0]["path"] != display_path(engine.root, path):
+        return result
+    context = Fragment(engine, parent, offset, text)
+    expanded = expand(parent, original, offset, path, text)
+    with overlay(engine.client, parent, expanded):
+        extra = collect(context, request, context, path, text, context.uri, engine)
+    # A full-file listing can contain both standalone and context-only functions.
+    # Preserve previously published standalone fingerprints for the former.
+    existing = {bounds_coordinates(x) for x in result}
+    result.extend(x for x in extra if bounds_coordinates(x) not in existing)
+    return sorted(result, key=lambda x: (x["line"], x["column"]))
+
+
+def collect(engine, request, normalizer, path, text, uri, owner=None):
     symbols = engine.client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
     cache = {}
     line = request.get("line")
@@ -75,9 +107,12 @@ def discover(engine, request, normalizer):
         raise ValueError("Select ordered statement lines")
     lines = text.split("\n")
     result = []
+    last_line = len(text.splitlines())
     for name, symbol in functions(symbols or []):
         span = normalizer.generic({"range": symbol["range"]}, uri)
         first, last = bounds(span)
+        if owner and (first[0] < 1 or last[0] > last_line):
+            continue
         if line and not first[0] <= line <= last[0]:
             continue
         tree = engine.query(dict(operation="ast", file=request["file"], startLine=first[0],
@@ -92,7 +127,7 @@ def discover(engine, request, normalizer):
                 continue
             desc = dict(file=display_path(engine.root, path), function=name, usr=usr,
                         kind=kind, context=context, line=start[0], column=start[1],
-                        endLine=end[0], endColumn=end[1], provisional=not usr or not compiled(engine, path))
+                        endLine=end[0], endColumn=end[1], provisional=not usr or not compiled(owner or engine, path))
             if kind == "Statements":
                 desc["width"] = sum(1 for c in node["children"] if "range" in c
                                     and start <= bounds(c)[0] and bounds(c)[1] <= end)
@@ -258,6 +293,7 @@ def compiled(engine, path):
                                  for r in json.loads(db.read_text(encoding="utf-8-sig"))}
         engine._block_stamp = stamp
         engine._block_includes = {}
+        engine._fragment_includes = {}
     if path in engine._block_sources:
         return True
     if path.suffix.lower() not in {".h", ".hpp", ".hh", ".inl", ".inc", ".hxx"}:
