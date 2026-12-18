@@ -297,6 +297,9 @@ def batch(engine, request):
     return results
 
 
+HEADER_SUFFIXES = {".h", ".hpp", ".hh", ".inl", ".inc", ".hxx"}
+
+
 def compiled(engine, path):
     """Require a build entry or a discoverable include from a compiled source."""
     from pathlib import Path
@@ -312,7 +315,7 @@ def compiled(engine, path):
         engine._fragment_includes = {}
     if path in engine._block_sources:
         return True
-    if path.suffix.lower() not in {".h", ".hpp", ".hh", ".inl", ".inc", ".hxx"}:
+    if path.suffix.lower() not in HEADER_SUFFIXES:
         return False
     if path in engine._block_includes:
         chain = engine._block_includes[path]
@@ -321,22 +324,25 @@ def compiled(engine, path):
         del engine._block_includes[path]
     pattern = re.compile(rb'^\s*#\s*include\s*"([^"]+)"', re.M)
     queue = [(src, ()) for src in engine._block_sources if src.is_relative_to(engine.root)]
-    visited = set()
+    visited = {src for src, _ in queue}
     for src, parents in queue:
-        if src in visited or not src.is_file():
+        if not src.is_file():
             continue
-        visited.add(src)
         chain = parents + ((src, src.stat().st_mtime_ns),)
         for name in pattern.findall(src.read_bytes()):
-            # Follow implementation fragments using the including file's directory.
+            # Follow quoted headers and fragments relative to each includer.
             # Do not infer search roots from similarly named files.
             raw = Path(name.decode(errors="replace"))
-            if raw.name != path.name and raw.suffix.lower() not in {".inl", ".inc"}:
+            if raw.suffix.lower() not in HEADER_SUFFIXES:
                 continue
             included = (src.parent / raw).resolve()
+            if included in visited or not included.is_relative_to(engine.root):
+                continue
+            visited.add(included)
+            # Amortize the walk across a block batch. Each header retains its
+            # own chain so editing any intermediate include invalidates it.
+            engine._block_includes[included] = chain
             if included == path:
-                engine._block_includes[path] = chain
                 return True
-            if included.is_relative_to(engine.root):
-                queue.append((included, chain))
+            queue.append((included, chain))
     return False

@@ -64,6 +64,24 @@ class RealClangdTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.query(dict(operation="block-batch", items=[dict(operation="raw")]))
 
+    def test_transitive_header_provenance(self):
+        (self.root / "main.cpp").write_text('#include "actor.hpp"\n', encoding="utf-8")
+        actor = self.root / "actor.hpp"
+        actor.write_text('#include "rules/weapon.h"\n', encoding="utf-8")
+        rules = self.root / "rules"
+        rules.mkdir()
+        (rules / "weapon.h").write_text('#include "../actor.hpp"\n#include "damage.h"\n', encoding="utf-8")
+        for file in (rules / "damage.h", self.root / "damage.h"):
+            file.write_text("inline int damage(){return 5;}\n", encoding="utf-8")
+        query = dict(operation="block-at", file="rules/damage.h", line=1, column=1)
+        block = self.engine.query(query)[0]
+        self.assertFalse(block["provisional"])
+        self.assertTrue(self.engine.query(dict(query, file="damage.h"))[0]["provisional"])
+        actor.write_text("// weapon removed\n", encoding="utf-8")
+        self.assertTrue(self.engine.query(query)[0]["provisional"])
+        self.assertEqual(self.engine.query(dict(operation="block-diff", descriptor=block))["status"],
+                         "unavailable")
+
     def test_header_included_by_fragment(self):
         src = self.root / "main.cpp"
         src.write_text('#include "part.inl"\n', encoding="utf-8")

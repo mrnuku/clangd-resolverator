@@ -227,6 +227,11 @@ same resolution plus changed fields. Supply candidate files explicitly after mov
 `block-batch requests.json` accepts a JSON array of these query objects (HTTP
 operation block-batch, items array) in input order.
 
+For header provenance, the resolver follows quoted includes relative to each
+includer through workspace headers and fragments. Editing or removing an
+intermediate file invalidates its cached chain. This is a source reachability
+check. It does not evaluate preprocessor conditions or infer include paths.
+
 For an unresolved line in a `.inl` or `.inc` file, the resolver checks for one
 direct quoted include in a compiled workspace source. Clangd must confirm the
 include target. A temporary in-memory expansion at that site preserves the
