@@ -68,14 +68,17 @@ def selections(tree, request):
 
 def discover(engine, request, normalizer):
     path, text, uri = engine._document(request)
-    result = collect(engine, request, normalizer, path, text, uri)
+    # Normalize positions against one immutable document snapshot. Reading and
+    # splitting the source for every AST node is quadratic on large importers.
+    from .fragments import Fragment, expand, inclusion, overlay, INCLUDE
+    document = Fragment(engine, path, 0, text)
+    result = collect(document, request, document, path, text, uri, engine)
     if path.suffix.lower() not in {".inl", ".inc"} or (result and request.get("line")):
         return result
     if not compiled(engine, path) or path in engine._block_sources:
         return result
 
     # A standalone implementation fragment can lack its class declarations.
-    from .fragments import Fragment, expand, inclusion, overlay, INCLUDE
     source = inclusion(engine._block_sources, engine.root, path, engine._fragment_includes)
     if not source:
         return result
@@ -99,7 +102,18 @@ def discover(engine, request, normalizer):
     return sorted(result, key=lambda x: (x["line"], x["column"]))
 
 
-def collect(engine, request, normalizer, path, text, uri, owner=None):
+def selected(anchors, kind, lines, start, end):
+    """Retain the old coordinates and every possible relocation, including ties."""
+    if not anchors:
+        return True
+    candidates = [a for a in anchors if a["kind"] == kind]
+    if any(a["line"] == start[0] for a in candidates):
+        return True
+    wanted = {a["fingerprint"] for a in candidates if a.get("fingerprint")}
+    return bool(wanted) and digest(tokens(fragment(lines, start, end))) in wanted
+
+
+def collect(engine, request, normalizer, path, text, uri, owner):
     symbols = engine.client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
     cache = {}
     line = request.get("line")
@@ -111,7 +125,7 @@ def collect(engine, request, normalizer, path, text, uri, owner=None):
     for name, symbol in functions(symbols or []):
         span = normalizer.generic({"range": symbol["range"]}, uri)
         first, last = bounds(span)
-        if owner and (first[0] < 1 or last[0] > last_line):
+        if first[0] < 1 or last[0] > last_line:
             continue
         if line and not first[0] <= line <= last[0]:
             continue
@@ -125,9 +139,11 @@ def collect(engine, request, normalizer, path, text, uri, owner=None):
         for kind, context, start, end, node in selections(tree, request):
             if request["operation"] in ("block-at", "block-dependencies") and not start <= (line, request["column"]) < end:
                 continue
+            if not selected(request.get("anchors"), kind, lines, start, end):
+                continue
             desc = dict(file=display_path(engine.root, path), function=name, usr=usr,
                         kind=kind, context=context, line=start[0], column=start[1],
-                        endLine=end[0], endColumn=end[1], provisional=not usr or not compiled(owner or engine, path))
+                        endLine=end[0], endColumn=end[1], provisional=not usr or not compiled(owner, path))
             if kind == "Statements":
                 desc["width"] = sum(1 for c in node["children"] if "range" in c
                                     and start <= bounds(c)[0] and bounds(c)[1] <= end)

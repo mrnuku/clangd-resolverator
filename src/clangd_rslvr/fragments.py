@@ -72,14 +72,17 @@ class Fragment(Normalizer):
         self.client = engine.client
         self.offset = offset
         self.text = text
+        self.lines = text.splitlines()
         self.uri = path_to_uri(parent)
 
     def position(self, uri, value):
         if uri != self.uri:
             return super().position(uri, value)
         line = value["line"] - self.offset
-        return dict(line=line + 1, column=from_lsp_character(
-            self.text, line, value["character"], self.encoding))
+        column = value["character"] + 1
+        if 0 <= line < len(self.lines) and not self.lines[line].isascii():
+            column = from_lsp_character(self.lines[line], 0, value["character"], self.encoding)
+        return dict(line=line + 1, column=column)
 
     def query(self, request):
         params = {"textDocument": {"uri": self.uri}}
@@ -90,7 +93,10 @@ class Fragment(Normalizer):
                 position["line"] += self.offset
             params["range"] = span
             return self.generic(self.client.request("textDocument/ast", params), self.uri)
-        pos = to_lsp_position(self.text, request["line"], request["column"], self.encoding)
-        pos["line"] += self.offset
+        line = request["line"] - 1
+        if not 0 <= line < len(self.lines):
+            raise ValueError("Block reference outside document")
+        pos = to_lsp_position(self.lines[line], 1, request["column"], self.encoding)
+        pos["line"] = line + self.offset
         params["position"] = pos
         return self.client.request("textDocument/symbolInfo", params)

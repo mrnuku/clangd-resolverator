@@ -235,6 +235,12 @@ Whole-file queries also include context-only definitions. Ambiguous, indirect
 or unconfirmed includes retain standalone results. This applies to block queries
 only. Diagnostics on an isolated fragment still reflect its standalone parse.
 
+A JSON `block-list` request may specify `anchors` to limit dependency analysis
+in very large functions. Each entry supplies a block `kind`, one-based `line`
+and optional token `fingerprint`. The query returns selections of that kind at
+the original line or with the same fingerprint anywhere in the function,
+including duplicate matches. Omit anchors for an unrestricted search.
+
 Location and adjacent tokens assist matching. Identical bodies in another function
 are extraction candidates only. Ambiguity, unresolved symbols, indirect includes
 without a verified build context and unavailable queries require inspection.

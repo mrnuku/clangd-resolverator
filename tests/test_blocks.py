@@ -1,9 +1,19 @@
 import unittest
 
-from clangd_rslvr.blocks import resolve, tokens
+from clangd_rslvr.blocks import digest, resolve, selected, tokens
 
 
 class BlockTests(unittest.TestCase):
+    def test_anchors_keep_changed_lines_and_all_relocations(self):
+        lines = ["changed", "moved", "moved", "unrelated"]
+        anchors = [dict(kind="If", line=1, fingerprint=digest(["moved"]))]
+        def hits(kind):
+            return [i for i, line in enumerate(lines, 1)
+                    if selected(anchors, kind, lines, (i, 1), (i, len(line) + 1))]
+        self.assertEqual(hits("If"), [1, 2, 3])
+        self.assertEqual(hits("Else"), [])
+        self.assertTrue(selected([], "If", lines, (4, 1), (4, 10)))
+
     def test_tokens(self):
         self.assertEqual(tokens('π++/* x */; // a\r\n "a b"'), tokens('π ++ ;"a b"'))
         self.assertNotEqual(tokens("a ++ b"), tokens("a + + b"))
