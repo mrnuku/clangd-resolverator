@@ -251,3 +251,37 @@ are extraction candidates only. Ambiguity, unresolved symbols, indirect includes
 without a verified build context and unavailable queries require inspection.
 Empty reference USRs indicate local or unresolved identities. Macro expansions
 and inactive branches need separate source review. No command updates source.
+
+## Source maps
+
+The `clangd_rslvr.sourcemap` Python package connects stable decision IDs to
+C/C++ source blocks. Projects supply their own variant sets, symbol indexes,
+dispatch names and review policy. The package requires Python 3.11+ and uses
+the existing block query protocol.
+
+- `store.load(path, project=...)` reads a standalone register or an ordered
+  index. A projection can discard review history as each row is read.
+  Only write full registers with `store.write(path, register)`. Use a
+  dedicated directory and the same optional `split` area names for both.
+- `reconcile.inspect_targets(endpoints, index, query)` takes ordered
+  (ID, target) pairs, a symbol index of (file, line, metadata) tuples and a
+  callback that submits a list of block queries and returns results in order.
+  Targets carry a symbol and a block descriptor. Optional `additional_workers`
+  are callbacks for independent warm services on the same workspace and
+  compilation database. File groups stay together, including retries.
+  No service is launched automatically. Each instance costs memory.
+- `reconcile.reverse`, `impacts` and `sharing_impacts` distinguish caller
+  propagation from direct changes to reachability. `sharing.inventory`
+  groups resolved descriptors while retaining each mapping's own evidence.
+  See `tests/test_sourcemap.py` for the tuple formats and an example.
+
+Inspect an existing JSON array of sharing inventory rows offline with
+
+```text
+python -m clangd_rslvr.sourcemap.ownership --root src/app --scopes common desktop mobile --output analysis
+```
+
+This reads `analysis/sharing.json` and writes `ownership-snapshot.json` and
+`ownership-snapshot.md`. The output identifies its input by SHA-256. A file
+with a different observed participant set needs caller review before a move.
+The report leaves the register untouched.
