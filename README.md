@@ -254,6 +254,9 @@ and inactive branches need separate source review. No command updates source.
 
 ## Source maps
 
+See the [source map roadmap](ROADMAP.md) for planned SQLite storage,
+multi-project analysis and semantic comparison.
+
 The `clangd_rslvr.sourcemap` Python package connects stable decision IDs to
 C/C++ source blocks. Projects supply their own variant sets, symbol indexes,
 dispatch names and review policy. The package requires Python 3.11+ and uses
