@@ -272,7 +272,10 @@ Review the changed manifest and SQL tail together. Never edit generated SQL.
 Check for `metadataHistory: true` in the status result before reading or
 editing a workspace with header revisions. Older services see only the
 original header. Use `edit-metadata` with `key`, `value`, `expected`, `requestId` and `reason`
-to replace one existing list in the register header. The Python SDK provides
+to replace an existing list in the register header. Services advertising
+`metadataDictionary: true` also accept a dictionary with the same keys as
+the original field. Use this to update references without dropping entries.
+The Python SDK provides
 `Client.edit_metadata` for the same operation. Fetch the current header with
 `metadata`, or supply `atRevision` to recover an earlier header. The response
 revision always identifies the live workspace. Prior values survive compaction.

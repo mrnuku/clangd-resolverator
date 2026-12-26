@@ -89,9 +89,14 @@ class Workspace:
         added = {audit}
         if body["operation"] == "edit-metadata":
             key, value = body["key"], body["value"]
-            if (not isinstance(key, str) or key in {"schema", "order", "storage", "responsibilities"}
-                    or not isinstance(value, list) or not isinstance(self._metadata(self.revision).get(key), list)):
-                raise ValueError("Expected an existing list-valued metadata field")
+            if not isinstance(key, str) or key in {"schema", "order", "storage", "responsibilities"}:
+                raise ValueError("Invalid metadata field")
+            current = self._metadata(self.revision).get(key)
+            if isinstance(current, dict):
+                if not isinstance(value, dict) or current.keys() != value.keys():
+                    raise ValueError("Preserve metadata dictionary keys")
+            elif not isinstance(current, list) or not isinstance(value, list):
+                raise ValueError("Expected an existing list or dictionary metadata field")
             # Use the same field name when packing the replacement so that
             # unchanged members share interned facts with the original header.
             name = f"metadata/{revision:020d}/{key}"
@@ -278,7 +283,7 @@ class Workspace:
                 result = self._compact(op == "compact", body.get("budget", 1024**3))
             elif op == "status":
                 result = {"path": str(self.path), "schema": 6, "checkpoint": self.base["revision"],
-                          "metadataHistory": True}
+                          "metadataHistory": True, "metadataDictionary": True}
             else:
                 raise ValueError(f"Unknown operation {op}")
             return {"revision": self.revision, "result": result}

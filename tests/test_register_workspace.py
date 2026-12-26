@@ -19,6 +19,7 @@ class ServerTests(unittest.TestCase):
         self.state = home / "state"
         self.original = source(home / "old")
         self.original["reviews"] = [{"note": f"retained-{i}"} for i in range(20)]
+        self.original["groups"] = {"one": {"targets": ["a"]}, "two": {"targets": ["b"]}}
         store.write(home / "old", self.original)
         db = migrate(home / "old")
         cp.export(db, self.root)
@@ -80,6 +81,25 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(reply["result"]["reviews"], expected)
             self.assertEqual(reply["result"]["baseline"], self.original["baseline"])
         self.assertEqual(self.api(edit), dict(revision=4, result=1))
+
+    def test_dictionary_metadata_preserves_keys_and_history(self):
+        self.assertTrue(self.api(dict(operation="status"))["result"]["metadataDictionary"])
+        before = self.original["groups"]
+        after = dict(before, one={"targets": ["moved/a"]})
+        edit = dict(operation="edit-metadata", expected=0, requestId="move",
+                    reason="relocated target", key="groups", value=after)
+        for invalid in ([], {}, dict(after, three={}), {"two": {}}):
+            with self.assertRaises(ValueError):
+                self.api(dict(edit, value=invalid))
+        self.api(edit)
+        self.ws.close()
+        self.open()
+        self.assertEqual(self.api(edit)["revision"], 1)
+        self.api(dict(operation="checkpoint", expected=1))
+        self.ws.close()
+        self.open()
+        self.assertEqual(self.api(dict(operation="metadata", atRevision=0))["result"]["groups"], before)
+        self.assertEqual(self.api(dict(operation="metadata"))["result"]["groups"], after)
 
     def test_reject_invalid_metadata(self):
         edit = dict(operation="edit-metadata", expected=0, requestId="invalid",
