@@ -58,9 +58,17 @@ compaction from that database. The CLI, Python SDK, JKX adapter and agents
 use the same versioned API. Keep database handles private to the server.
 Generated SQL partitions are interchange files. Never edit them directly.
 
-- **Open and query.** Load a verified checkpoint and replay subsequent durable
-  edits before accepting requests. Return a revision token with each snapshot.
-  Load relevant symbol partitions on demand within a configurable memory budget.
+- **Startup.** On every workspace start, read the complete checked-out sourcemap
+  repository into in-memory SQLite. Verify the manifest and every partition,
+  including all variants, symbols stored in Git, mappings, evidence and review
+  history. Stream the import to bound temporary memory. A local cache never
+  replaces this read. Reject missing, corrupt, unlisted or duplicate partitions
+  and detect checkout changes during import.
+- **Readiness.** Verify the imported snapshot, replay durable edits against
+  the matching base and check integrity and foreign keys before serving any
+  data. Expose startup progress and errors through status. If the full register
+  cannot fit, report the failure without serving partial data. Return a revision
+  token with each snapshot. Only derived indexes outside Git may load on demand.
 - **Edit.** Accept typed batches with a request ID and expected revision.
   Validate references, record review history and invalidate affected facts in
   one transaction. Serialize writers. Persist the replayable batch and its
@@ -147,6 +155,9 @@ settings against their build definitions before trusting reconstructed
 commands. Keep JKX's four runtime variants and nine ownership scopes in
 its adapter.
 
+Test full startup with cold and warm caches, a missing partition, a corrupt
+partition and a mismatched journal. Compare all imported records with the
+checkpoint before replay. Measure time to readiness and peak memory.
 Benchmark cold, warm, one-file, shared-header and interrupted scans.
 Report storage, memory, elapsed time, cache reuse and unresolved mappings
 separately. After DB10, hand the verified placement report back to JKX
