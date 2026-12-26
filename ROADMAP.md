@@ -1,10 +1,12 @@
 # clangd-resolverator roadmap
 
-**Status — proposed, paused before DB0.** Start by defining compilation
-context identity and testing it on one source file built for two targets.
-The [current source map package](README.md#source-maps) already supports
-partitioned JSON, block reconciliation, sharing groups, ownership reports
-and optional workers backed by separate warm services.
+**Status — schema 6 available for downstream qualification.** The symbol
+server can import a partitioned register, serve it from memory and checkpoint
+incremental edits. Context indexing, job recovery and comparison are available
+for evaluation. Keep the gates below independent of the storage migration.
+The first downstream register matched its legacy projection across 1,383
+responsibilities and 12 sampled reverse lookups. Historical compiler coverage,
+full incremental scan equivalence and end-to-end rollout remain open.
 
 ## Goal
 

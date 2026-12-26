@@ -254,6 +254,27 @@ and inactive branches need separate source review. No command updates source.
 
 ## Source maps
 
+### Schema 6 workspace
+
+Start with `clangd-rslvr --instance review start --sourcemap PATH` from
+the analysis project. Supply the project's compilation database and clangd
+as usual. PATH points to a checkout containing `schema6.json`. Check readiness
+with `clangd-rslvr --instance review sourcemap '{"operation":"status"}'`.
+Only status is available while the server validates and loads every partition.
+
+Use `clangd_rslvr.sourcemap.client.Client` or POST to the authenticated
+`/v1/sourcemap` endpoint. Read the current revision, pass it as `expected`
+on dependent requests and give each edit a unique request ID and reason.
+Retry an interrupted request with its original ID and body. A successful edit
+is journaled locally. Only an explicit `checkpoint` exports it to Git files.
+Review the changed manifest and SQL tail together. Never edit generated SQL.
+
+Use `compact-preview` to estimate costs before requesting `compact` with
+an explicit revision and sufficient memory budget in bytes. Checkpoint the
+compacted workspace separately to isolate partition rewrites from reviews.
+Keep one writer per checkout. Checkpoint before switching revisions or
+moving the checkout. Use a separate clean checkout for comparisons.
+
 See the [source map roadmap](ROADMAP.md) for planned SQLite storage,
 multi-project analysis and semantic comparison.
 
