@@ -74,14 +74,17 @@ def api_request(root: Path, instance: str, method: str, endpoint: str,
 
 
 def start_service(root: Path, instance: str, database: Path | None, clangd: Path,
-                  timeout: float, extra_args: list[str]) -> dict[str, Any]:
+                  timeout: float, extra_args: list[str], sourcemap: str | None = None) -> dict[str, Any]:
     root = root.resolve()
     directory = instance_directory(root, instance)
     directory.mkdir(parents=True, exist_ok=True)
     service_path = directory / "service.json"
     if service_path.is_file():
         try:
-            return api_request(root, instance, "GET", "/v1/status", timeout=2.0)
+            status = api_request(root, instance, "GET", "/v1/status", timeout=2.0)
+            if sourcemap and (status.get("result", {}).get("sourcemap") or {}).get("path") != str(Path(sourcemap).resolve()):
+                raise ValueError("Existing instance has a different register")
+            return status
         except ServiceError:
             service_path.unlink(missing_ok=True)
     launch = {
@@ -89,6 +92,7 @@ def start_service(root: Path, instance: str, database: Path | None, clangd: Path
         "database": str(database.resolve()) if database else None,
         "clangd": str(clangd.resolve()), "timeout": timeout,
         "extraArgs": extra_args, "token": secrets.token_urlsafe(32),
+        "sourcemap": str(Path(sourcemap).resolve(strict=True)) if sourcemap else None,
     }
     write_json(directory / "launch.json", launch)
     log = (directory / "service.log").open("ab", buffering=0)
@@ -129,6 +133,15 @@ class AnalysisServer(ThreadingHTTPServer):
         self.client = client
         self.query_lock = threading.Lock()
         self.version = version or clangd_version(client.clangd)
+        self.symbols = None
+        if launch.get("sourcemap"):
+            from .sourcemap.server import SymbolServer
+            self.symbols = SymbolServer(launch["sourcemap"])
+
+    def server_close(self):
+        super().server_close()
+        if getattr(self, "symbols", None):
+            self.symbols.close()
 
     def envelope(self, operation: str, result: Any) -> dict[str, Any]:
         return {"ok": True, "schema": SCHEMA, "workspace": str(self.client.root),
@@ -143,7 +156,8 @@ class AnalysisServer(ThreadingHTTPServer):
                 "database": str(self.client.database) if self.client.database else None,
                 "clangd": self.version, "positionEncoding": self.client.position_encoding,
                 "uptimeSeconds": time.time() - self.client.started_at,
-                "openedDocuments": len(self.client.opened), **state}
+                "openedDocuments": len(self.client.opened),
+                "sourcemap": self.symbols.status if self.symbols else None, **state}
 
 
 class RequestHandler(BaseHTTPRequestHandler):
@@ -185,6 +199,11 @@ class RequestHandler(BaseHTTPRequestHandler):
                 result = {"serverInfo": self.server.client.server_info,
                           "capabilities": self.server.client.capabilities}
                 operation = "capabilities"
+            elif method == "POST" and path == "/v1/sourcemap":
+                if not self.server.symbols:
+                    raise ServiceError("Start this workspace with --sourcemap")
+                operation = body["operation"]
+                result = self.server.symbols.request(body)
             elif method == "POST" and path == "/v1/query":
                 with self.server.query_lock:
                     result = self.server.engine.query(body)

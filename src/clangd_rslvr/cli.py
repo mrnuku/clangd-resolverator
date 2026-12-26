@@ -30,6 +30,13 @@ def build_parser() -> argparse.ArgumentParser:
     start = commands.add_parser("start")
     start.add_argument("--database", help="compile_commands.json or its directory")
     start.add_argument("--clangd")
+    start.add_argument("--sourcemap", help="load a complete schema 6 register before serving map operations")
+    register = commands.add_parser("sourcemap", help="send a JSON object or - for stdin")
+    register.add_argument("request")
+    convert = commands.add_parser("import-sourcemap", help="convert schema 5 into an empty local directory")
+    convert.add_argument("source", type=Path)
+    convert.add_argument("destination", type=Path)
+    convert.add_argument("--split", action="append", default=[])
     start.add_argument("--timeout", type=float, default=60.0)
     start.add_argument("--clangd-arg", action="append", default=[])
     commands.add_parser("status")
@@ -186,7 +193,17 @@ def main(argv: list[str] | None = None) -> int:
             database = database_file(arguments.database, root)
             output = start_service(root, arguments.instance, database,
                                    find_clangd(arguments.clangd), arguments.timeout,
-                                   arguments.clangd_arg)
+                                   arguments.clangd_arg, arguments.sourcemap)
+        elif arguments.command == "sourcemap":
+            from .sourcemap.client import Client
+            body = json.load(sys.stdin) if arguments.request == "-" else json.loads(arguments.request)
+            output = Client(root, arguments.instance).request(body)
+        elif arguments.command == "import-sourcemap":
+            from .sourcemap.migration import convert
+            def progress(i, total):
+                if i % 50 == 0 or i == total:
+                    print(f"{i}/{total} verified", file=sys.stderr, flush=True)
+            output = convert(arguments.source, arguments.destination, split=arguments.split, progress=progress)
         elif arguments.command == "stop":
             output = api_request(root, arguments.instance, "POST", "/v1/shutdown")
         elif arguments.command == "restart":
@@ -208,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
             output = start_service(root, arguments.instance,
                                    Path(launch["database"]) if launch.get("database") else None,
                                    Path(launch["clangd"]), arguments.timeout,
-                                   launch.get("extraArgs", []))
+                                   launch.get("extraArgs", []), launch.get("sourcemap"))
         elif arguments.command in ("status", "capabilities"):
             output = api_request(root, arguments.instance, "GET", f"/v1/{arguments.command}")
         elif arguments.command == "api-info":
