@@ -61,6 +61,13 @@ def inspect_targets(endpoints, index, query, *, root=None, additional_workers=()
         if anchor not in anchors.setdefault(key, []):
             anchors[key].append(anchor)
         if line and old["kind"] in {"Function", "CXXMethod", "CXXDestructor"} and not old["context"]:
+            # A nested target can promote this query to block-list in either
+            # order. A moved and edited definition no longer matches either
+            # old anchor. Keep the indexed candidate for resolve() to verify.
+            if line != old["line"]:
+                current = dict(kind=old["kind"], line=line)
+                if current not in anchors[key]:
+                    anchors[key].append(current)
             tasks.setdefault(key, dict(operation="block-at", file=file, line=line, column=old["column"]))
         else:
             tasks[key] = dict(operation="block-list", file=file, line=line, width=old.get("width"))

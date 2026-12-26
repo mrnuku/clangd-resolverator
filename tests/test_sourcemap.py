@@ -9,6 +9,29 @@ from clangd_rslvr.sourcemap import ownership, reconcile, sharing, store
 
 
 class SourceMapTests(unittest.TestCase):
+    def test_moved_edited_definition_with_nested_target(self):
+        from clangd_rslvr.blocks import selected
+        symbol = "a.cpp:run"
+        index = {symbol: [("a.cpp", 3, "run")]}
+        old = dict(file="a.cpp", function="run", line=1, column=1, endLine=2, endColumn=2,
+                   kind="Function", context=[], fingerprint="old", usr="run", provisional=False)
+        branch = dict(old, kind="If", line=2, context=["Function"], fingerprint="branch")
+        targets = [(key, dict(symbol=symbol, descriptor=d)) for key, d in (("body", old), ("if", branch))]
+
+        def worker(batch):
+            task, = batch
+            self.assertEqual(task["operation"], "block-list")
+            lines = ["", "", "edited"]
+            self.assertTrue(selected(task["anchors"], "Function", lines, (3, 1), (3, 7)))
+            self.assertFalse(selected(task["anchors"], "If", lines, (3, 1), (3, 7)))
+            return [[dict(old, line=3, endLine=4, usr=identity, fingerprint="edited"), branch]]
+
+        for identity, status in (("run", "modified"), ("other", "missing")):
+            for order in (targets, targets[::-1]):
+                result = reconcile.inspect_targets(order, index, worker)
+                self.assertEqual(result["body"][0]["status"], status)
+                self.assertEqual(result["if"][0]["status"], "unchanged")
+
     def test_fragment_roundtrip(self):
         row = dict(id="ui.alpha", area="ui", history=[{"note": "é" * 100}] * 40)
         register = dict(schema=5, responsibilities=[row])
