@@ -67,7 +67,49 @@ class Workspace:
         self.compacted = False
         self.last_id = self.db.execute("SELECT max(id) FROM payload").fetchone()[0]
 
+    def _metadata(self, revision):
+        if type(revision) is not int or not 0 <= revision <= self.revision:
+            raise ValueError("Invalid metadata revision")
+        original, = self.db.execute("SELECT hash FROM meta WHERE name='original'").fetchone()
+        header = fetch(self.db, original)
+        # Immutable versions are checkpointed alongside receipts. Only expand
+        # the latest applicable value of each key, even after many edits.
+        found = set()
+        for name, payload in self.db.execute(
+                "SELECT name,hash FROM meta WHERE name GLOB 'metadata/*' ORDER BY name DESC"):
+            _, stamp, key = name.split("/", 2)
+            if int(stamp) <= revision and key not in found:
+                header[key] = fetch(self.db, payload)[key]
+                found.add(key)
+        return header
+
     def _apply(self, body, revision):
+        event = {"revision": revision, "digest": body["digest"], "reason": body["reason"]}
+        audit = "edit/" + body["requestId"]
+        added = {audit}
+        if body["operation"] == "edit-metadata":
+            key, value = body["key"], body["value"]
+            if (not isinstance(key, str) or key in {"schema", "order", "storage", "responsibilities"}
+                    or not isinstance(value, list) or not isinstance(self._metadata(self.revision).get(key), list)):
+                raise ValueError("Expected an existing list-valued metadata field")
+            # Use the same field name when packing the replacement so that
+            # unchanged members share interned facts with the original header.
+            name = f"metadata/{revision:020d}/{key}"
+            payload = put(self.db, {key: value}, "metadata")
+            if encode(fetch(self.db, payload)[key]) != encode(value):
+                raise ValueError("Edited metadata did not round-trip")
+            self.db.execute("INSERT INTO meta VALUES (?,?)", (name, payload))
+            added.add(name)
+            event.update(metadata=key, previousRevision=revision - 1)
+        else:
+            event.update(self._apply_rows(body))
+        self.db.execute("INSERT INTO meta VALUES (?,?)", (audit, put(self.db, event, "edit")))
+        for statement in cp.append_batch(self.db, self.last_id, self.owners, added):
+            if len(statement) > cp.LIMIT:
+                raise ValueError("Unserializable edit")
+        self.audits.update(added)
+
+    def _apply_rows(self, body):
         changes = body["changes"]
         if not changes or len({c["id"] for c in changes}) != len(changes):
             raise ValueError("Expected distinct edits")
@@ -111,16 +153,14 @@ class Workspace:
             insert(self.db, row, ordinal)
             if encode(read(self.db, name)) != encode(row):
                 raise ValueError("Edited responsibility did not round-trip")
-        event = {"revision": revision, "digest": body["digest"], "reason": body["reason"],
-                 "ids": [c["id"] for c in changes], "previous": prior}
-        audit = "edit/" + body["requestId"]
-        self.db.execute("INSERT INTO meta VALUES (?,?)", (audit, put(self.db, event, "edit")))
-        for statement in cp.append_batch(self.db, self.last_id, self.owners, {audit}):
-            if len(statement) > cp.LIMIT:
-                raise ValueError("Unserializable edit")
-        self.audits.add(audit)
+        return {"ids": [c["id"] for c in changes], "previous": prior}
 
     def _edit(self, request):
+        if request["operation"] == "edit-metadata" and (
+                set(request) != {"operation", "expected", "requestId", "reason", "key", "value"}
+                or type(request["expected"]) is not int
+                or not all(isinstance(request[k], str) for k in ("reason", "requestId"))):
+            raise ValueError("Invalid metadata edit request")
         if not request["requestId"].strip() or not request["reason"].strip():
             raise ValueError("Request ID and evidence required")
         body = dict(request, digest=sha(encode(request)))
@@ -214,7 +254,7 @@ class Workspace:
     def request(self, body):
         with self.lock:
             op = body["operation"]
-            if op == "edit":
+            if op in ("edit", "edit-metadata"):
                 result = self._edit(body)
             elif body.get("expected") != self.revision and ("expected" in body or op in {"checkpoint","compact"}):
                 raise ValueError("Stale revision")
@@ -227,7 +267,7 @@ class Workspace:
             elif op == "list":
                 result = [k for k, in self.db.execute("SELECT id FROM responsibility ORDER BY ordinal")]
             elif op == "metadata":
-                result = fetch(self.db, self.db.execute("SELECT hash FROM meta WHERE name='original'").fetchone()[0])
+                result = self._metadata(body.get("atRevision", self.revision))
             elif op == "lookup":
                 result = [list(row) for row in self.db.execute(
                     "SELECT owner,block,side,link.ordinal FROM link JOIN mapping ON mapping.id=link.block "
@@ -237,7 +277,8 @@ class Workspace:
             elif op in ("compact-preview", "compact"):
                 result = self._compact(op == "compact", body.get("budget", 1024**3))
             elif op == "status":
-                result = {"path": str(self.path), "schema": 6, "checkpoint": self.base["revision"]}
+                result = {"path": str(self.path), "schema": 6, "checkpoint": self.base["revision"],
+                          "metadataHistory": True}
             else:
                 raise ValueError(f"Unknown operation {op}")
             return {"revision": self.revision, "result": result}

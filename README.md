@@ -269,6 +269,14 @@ Retry an interrupted request with its original ID and body. A successful edit
 is journaled locally. Only an explicit `checkpoint` exports it to Git files.
 Review the changed manifest and SQL tail together. Never edit generated SQL.
 
+Check for `metadataHistory: true` in the status result before reading or
+editing a workspace with header revisions. Older services see only the
+original header. Use `edit-metadata` with `key`, `value`, `expected`, `requestId` and `reason`
+to replace one existing list in the register header. The Python SDK provides
+`Client.edit_metadata` for the same operation. Fetch the current header with
+`metadata`, or supply `atRevision` to recover an earlier header. The response
+revision always identifies the live workspace. Prior values survive compaction.
+
 Use `compact-preview` to estimate costs before requesting `compact` with
 an explicit revision and sufficient memory budget in bytes. Checkpoint the
 compacted workspace separately to isolate partition rewrites from reviews.

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from test_database import source
 from clangd_rslvr.sourcemap import checkpoints as cp
+from clangd_rslvr.sourcemap import store
 from clangd_rslvr.sourcemap.database import migrate
 from clangd_rslvr.sourcemap.workspace import Workspace
 
@@ -17,6 +18,8 @@ class ServerTests(unittest.TestCase):
         self.root = home / "repo"
         self.state = home / "state"
         self.original = source(home / "old")
+        self.original["reviews"] = [{"note": f"retained-{i}"} for i in range(20)]
+        store.write(home / "old", self.original)
         db = migrate(home / "old")
         cp.export(db, self.root)
         db.close()
@@ -35,6 +38,60 @@ class ServerTests(unittest.TestCase):
 
     def snapshot(self):
         return {f.name: f.read_bytes() for f in self.root.iterdir()}
+
+    def test_metadata_history_survives_replay_checkpoint_and_compaction(self):
+        self.assertTrue(self.api(dict(operation="status"))["result"]["metadataHistory"])
+        before = self.snapshot()
+        original = self.original["reviews"]
+        first = original + [{"note": "new evidence"}]
+        edit = dict(operation="edit-metadata", expected=0, requestId="first",
+                    reason="reviewed", key="reviews", value=first)
+        self.assertEqual(self.api(edit)["revision"], 1)
+        self.assertEqual(self.snapshot(), before)
+        self.ws.close()
+        self.open()
+        self.assertEqual(self.api(edit)["result"], 1)
+        self.assertEqual(self.api(dict(operation="metadata"))["result"]["reviews"], first)
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            self.api(dict(edit, requestId="stale"))
+        with self.assertRaisesRegex(ValueError, "already used"):
+            self.api(dict(edit, value=[]))
+        self.api(dict(operation="checkpoint", expected=1))
+        after = self.snapshot()
+        tail = b"".join(v[len(before.get(k, b"")):] for k,v in after.items() if k.endswith(".sql"))
+        self.assertIn(b"new evidence", tail)
+        self.assertNotIn(b"retained-", tail)
+        self.assertNotIn(b"INSERT INTO responsibility", tail)
+        self.ws.close()
+        self.open()
+        self.api(dict(edit, expected=1, requestId="second", value=[]))
+        self.api(dict(self.change(), expected=2))
+        self.api(dict(edit, expected=3, requestId="third", value=original))
+        self.ws.close()
+        self.open()
+        self.assertEqual(self.api(dict(operation="metadata", atRevision=3))["result"]["reviews"], [])
+        self.assertEqual(self.api(dict(operation="metadata"))["result"]["reviews"], original)
+        self.api(dict(operation="compact", expected=4))
+        self.api(dict(operation="checkpoint", expected=4))
+        self.ws.close()
+        self.open()
+        for revision, expected in enumerate((original, first, [], [], original)):
+            reply = self.api(dict(operation="metadata", atRevision=revision, expected=4))
+            self.assertEqual(reply["result"]["reviews"], expected)
+            self.assertEqual(reply["result"]["baseline"], self.original["baseline"])
+        self.assertEqual(self.api(edit), dict(revision=4, result=1))
+
+    def test_reject_invalid_metadata(self):
+        edit = dict(operation="edit-metadata", expected=0, requestId="invalid",
+                    reason="reviewed", key="reviews", value=[])
+        for invalid in [dict(key=k) for k in ("missing", "schema", "order", "baseline", "responsibilities")] + [
+                dict(value={}), dict(value=[{"$r": 1}]), dict(reason="")]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.api(dict(edit, **invalid))
+        for revision in (-1, 1, True):
+            with self.assertRaises(ValueError):
+                self.api(dict(operation="metadata", atRevision=revision))
+        self.assertEqual(self.api(dict(operation="checkpoint", expected=0))["result"], 0)
 
     def test_journal_and_checkpoint(self):
         before = self.snapshot()

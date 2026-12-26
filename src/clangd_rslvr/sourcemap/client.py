@@ -23,3 +23,7 @@ class Client:
 
     def checkpoint(self, expected: int) -> dict:
         return self.request(dict(operation="checkpoint", expected=expected))
+
+    def edit_metadata(self, key: str, value: list, *, expected: int, request_id: str, reason: str) -> dict:
+        return self.request(dict(operation="edit-metadata", key=key, value=value, expected=expected,
+                                 requestId=request_id, reason=reason))
