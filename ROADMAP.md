@@ -19,11 +19,11 @@ Keep project-specific variants, scoring and scheduling in the consuming project.
 | Stage | Work | Acceptance check |
 |---|---|---|
 | DB0 | Define project, revision, build profile and translation unit identities. | One file compiled under two macro sets retains both active branches independently. |
-| DB1 | Design relational storage for decisions, evidence and review history. | Query current reviews without loading their history. Check foreign keys and integrity. |
+| DB1 | Define the schema 6 symbol server API and its in-memory SQLite workspace. | Exercise atomic batch edits, validation, stale revision rejection and recovery of acknowledged edits after a forced stop. |
 | DB2 | Stream existing schema 5 partitions and fragments through a lossless importer. | Round-trip every ID, ordering, review, prior descriptor, participant set and evidence link. Measure memory and deduplication. |
-| DB3 | Export deterministic, partitioned SQL checkpoints for Git. | Rebuild from a clean checkout, repeat the export byte-for-byte and verify a single edit changes only affected partitions. |
+| DB3 | Implement server-side compaction and deterministic, partitioned SQL checkpoints for Git. | Compare logical content before and after compaction, interrupt publication, rebuild from a clean checkout and verify byte-stable exports and partition locality. |
 | DB4 | Ingest the validated DB0 profiles for reference and target builds. | Reproduce the DB0d coverage report from stored contexts. Detect stale inputs and reject ambiguous profile selection. |
-| DB5 | Persist semantic indexes per project and build context. | Resolve definitions, callers, fields, overrides, header and inline blocks on both sides with source provenance. |
+| DB5 | Serve indexed symbols and their sourcemap relationships through the same workspace API. | Resolve definitions, callers, fields, overrides, header and inline blocks without live clangd. Return provenance and freshness for each context and require live verification for refactors. |
 | DB6 | Invalidate affected facts and dependent comparisons incrementally. | Compare incremental results with a clean scan after body, header, macro, dispatch, dependency and compiler changes. Preserve unaffected reviews. |
 | DB7 | Add durable jobs, profiling, progress and memory-aware scheduling. | Interrupt and resume a scan, retry a failed worker and compare serial and parallel outputs. Record wall time and peak memory. |
 | DB8 | Rank candidate matches using structural and semantic evidence. | Evaluate renamed, split, merged and deliberately ambiguous examples against reviewed pairs. Explain each score. |
@@ -50,6 +50,35 @@ ambiguous selections, inferred contexts, unsupported cases and diagnostic
 failures or timeouts. Count distinct contexts separately from unique files.
 Retain incomplete targets for source review without granting semantic credit.
 
+## Symbol server and editing API
+
+The integrated resolverator symbol server owns one in-memory SQLite working
+database per active workspace. It serves symbol queries, sourcemap edits and
+compaction from that database. The CLI, Python SDK, JKX adapter and agents
+use the same versioned API. Keep database handles private to the server.
+Generated SQL partitions are interchange files. Never edit them directly.
+
+- **Open and query.** Load a verified checkpoint and replay subsequent durable
+  edits before accepting requests. Return a revision token with each snapshot.
+  Load relevant symbol partitions on demand within a configurable memory budget.
+- **Edit.** Accept typed batches with a request ID and expected revision.
+  Validate references, record review history and invalidate affected facts in
+  one transaction. Serialize writers. Persist the replayable batch and its
+  resulting revision before publishing or acknowledging it. Roll back failed
+  writes and make retries idempotent. Only indexers replace compiler-derived
+  facts. Reviewers edit mappings, annotations and decisions.
+- **Compact.** Offer a preview and an explicit operation against a pinned
+  revision. Deduplicate identical payloads, reclaim unreachable cache entries
+  and repack SQLite pages. Preserve stable IDs, ordering, evidence, historical
+  references and pending edits. Verify logical equality, foreign keys and
+  integrity before switching generations. Reject a stale switch. Bound peak
+  memory and leave the active generation intact on failure or cancellation.
+  Report reclaimed bytes and rows by category. Compaction never implies review.
+- **Checkpoint.** Export a consistent revision through the API. Publish only
+  after a verified round trip. Retain the previous recoverable checkpoint and
+  retire only journal entries covered by a durable replacement. Verify recovery
+  after interruption at each publication boundary, including concurrent edits.
+
 ## Data ownership
 
 Adapt the original Resolverator's separation of reviewed facts, derived analysis
@@ -58,7 +87,8 @@ existing CLI and HTTP contracts or provide an explicit versioned migration.
 
 | Local database | Contents | Recovery |
 |---|---|---|
-| `sourcemap.sqlite` | Authoritative working register of projects, variants, responsibilities, outcomes, block mappings, reviews and evidence | Rebuild committed state from versioned SQL checkpoints. Preserve pending edits separately until checkpointed. |
+| Server SQLite `:memory:` | Active register, reviews, evidence and resident symbol partitions | Restore the register from a verified checkpoint plus the durable edit journal. Rehydrate indexed facts from the analysis cache. |
+| Local edit journal | Ordered accepted batches, request IDs, revisions and checkpoint identity | Replay exactly once against the matching base. Report a base mismatch before serving edits. |
 | `analysis.sqlite` | Reproducible symbols, types, include and call edges, descriptors and comparison candidates | Recompute affected facts from pinned inputs. |
 | `workflows.sqlite` | Durable jobs, task leases, attempts, errors, events and timing | Resume completed units idempotently and reclaim expired work. |
 
