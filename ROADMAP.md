@@ -1,12 +1,17 @@
 # clangd-resolverator roadmap
 
-**Status — schema 6 available for downstream qualification.** The symbol
+**Status — DB10 storage cutover qualified for JKX.** The symbol
 server can import a partitioned register, serve it from memory and checkpoint
 incremental edits. Context indexing, job recovery and comparison are available
 for evaluation. Keep the gates below independent of the storage migration.
-The first downstream register matched its legacy projection across 1,383
-responsibilities and 12 sampled reverse lookups. Historical compiler coverage,
-full incremental scan equivalence and end-to-end rollout remain open.
+The [first public register](https://github.com/mrnuku/jkx-sourcemap-db/tree/cdc5e12b520e8837d4a6f43cab8f77b6964d6cd3)
+matched its legacy projection across 1,383 responsibilities, 3,305 block
+mappings, 6,597 placement records and 12 sampled reverse lookups. JKX
+reproduced the dashboard and ownership report using identical analysis
+inputs. Both checkout paths resolved 647 historical revisions. A clean
+checkpoint wrote zero files. JKX switched its default client at `a9cb70b58`
+and retained the prior register for rollback. Historical compiler coverage,
+current-source review and full incremental scan equivalence remain separate.
 
 ## Goal
 
