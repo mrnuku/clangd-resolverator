@@ -22,13 +22,33 @@ Keep project-specific variants, scoring and scheduling in the consuming project.
 | DB1 | Design relational storage for decisions, evidence and review history. | Query current reviews without loading their history. Check foreign keys and integrity. |
 | DB2 | Stream existing schema 5 partitions and fragments through a lossless importer. | Round-trip every ID, ordering, review, prior descriptor, participant set and evidence link. Measure memory and deduplication. |
 | DB3 | Export deterministic, partitioned SQL checkpoints for Git. | Rebuild from a clean checkout, repeat the export byte-for-byte and verify a single edit changes only affected partitions. |
-| DB4 | Acquire and validate compilation databases for reference and target builds. | Report missing, ambiguous, inferred and unsupported contexts separately. Confirm representative flags and branches against the real build. |
+| DB4 | Ingest the validated DB0 profiles for reference and target builds. | Reproduce the DB0d coverage report from stored contexts. Detect stale inputs and reject ambiguous profile selection. |
 | DB5 | Persist semantic indexes per project and build context. | Resolve definitions, callers, fields, overrides, header and inline blocks on both sides with source provenance. |
 | DB6 | Invalidate affected facts and dependent comparisons incrementally. | Compare incremental results with a clean scan after body, header, macro, dispatch, dependency and compiler changes. Preserve unaffected reviews. |
 | DB7 | Add durable jobs, profiling, progress and memory-aware scheduling. | Interrupt and resume a scan, retry a failed worker and compare serial and parallel outputs. Record wall time and peak memory. |
 | DB8 | Rank candidate matches using structural and semantic evidence. | Evaluate renamed, split, merged and deliberately ambiguous examples against reviewed pairs. Explain each score. |
 | DB9 | Compare mapped decisions across projects and revisions. | Distinguish shared logic, parameter changes, missing branches, differing callees and upstream corrections. Retain uncertainty. |
 | DB10 | Qualify downstream reports and migration. | Reproduce the baseline dashboard, ownership counts and reverse lookups. Explain any differences and verify rollback before switching defaults. |
+
+### DB0 reference compilation databases
+
+After defining context identity, run these checks with JKX as the first
+consumer. Keep target selection and legacy project readers in JKX tooling.
+Resolverator owns generic database discovery, context selection and diagnostics.
+Keep generated databases and build products local to each checkout.
+
+| Stage | Work | Acceptance check |
+|---|---|---|
+| DB0a | Generate OpenJK compilation databases with `configure-cmake`, Ninja and `CMAKE_EXPORT_COMPILE_COMMANDS=ON`. Enable Outcast SP explicitly alongside Academy SP and Academy MP game, cgame and UI. | Match the configured target lists to emitted commands. Retain every distinct command for shared files and identify each target's generated headers. |
+| DB0b | Reconstruct Outcast MP commands from the pinned Raven Visual Studio projects for game, cgame, UI and botlib. | Compare source membership, exclusions, per-file options, includes and defines with each selected configuration. Check `bg_pmove.c` with and without `QAGAME`. Record every unsupported or translated legacy flag. |
+| DB0c | Inventory original Raven release build definitions independently of OpenJK. Reuse DB0b where the pinned release matches. | For each original target, record revision, local changes, platform, architecture, toolchain and build evidence. Identify unavailable dependencies and unverified branches explicitly. Never substitute OpenJK flags for missing release evidence. |
+| DB0d | Exercise explicit profile selection against the reference databases and JKX's existing Meson database. | Resolve the same file under server and client profiles in both query orders. Check active branches, callers, an included header and fresh diagnostics. Reject ambiguous lookups and verify that cached results never cross profiles. |
+
+Before relying on semantic comparisons, publish per-target counts of expected
+units, generated or reconstructed commands, confirmed contexts, missing or
+ambiguous selections, inferred contexts, unsupported cases and diagnostic
+failures or timeouts. Count distinct contexts separately from unique files.
+Retain incomplete targets for source review without granting semantic credit.
 
 ## Data ownership
 
